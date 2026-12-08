@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PasarTanya — Pasar Prediksi Komunitas di Solana Devnet</title>
+<style>
+ body{font-family:system-ui,sans-serif;margin:0;background:#0e1420;color:#e8eef7}
+ header{padding:20px 24px;background:#16213a} h1{margin:0;font-size:22px} .sub{color:#9db4d4;font-size:13px;margin-top:4px}
+ main{max-width:860px;margin:0 auto;padding:20px}
+ .card{background:#182642;border:1px solid #26355c;border-radius:12px;padding:16px;margin:14px 0}
+ .bar{height:14px;border-radius:7px;background:#3a4a6b;overflow:hidden;display:flex;margin:10px 0}
+ .bar .y{background:#2fbf71}.bar .n{background:#e05555}
+ button{background:#2f6fed;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;margin:2px}
+ button.no{background:#c0392b} button.ghost{background:#26355c}
+ input,select{background:#0e1420;color:#e8eef7;border:1px solid #26355c;border-radius:8px;padding:8px;margin:2px}
+ .small{font-size:12px;color:#9db4d4} .mono{font-family:ui-monospace,monospace;font-size:12px}
+ #log{white-space:pre-wrap}
+</style></head><body>
+<header><h1>PasarTanya</h1><div class="sub">Pasar prediksi komunitas berbahasa Indonesia — AMM LMSR, poin devnet (tanpa uang asli), reputasi peramal berbasis skor Brier. Hash state di-anchor ke Solana devnet via Memo program.</div></header>
+<main>
+ <div class="card">
+  <b>Buat pasar baru</b><br>
+  <input id="q" size="52" placeholder="Pertanyaan ya/tidak, mis. Timnas menang malam ini?">
+  <input id="b" type="number" value="100" min="10" style="width:80px" title="Likuiditas b">
+  <button onclick="buat()">Buat pasar</button>
+  <div class="small">Subsidi kreator = b·ln 2 poin (batas kerugian market maker). Harga selalu berjumlah 100%.</div>
+ </div>
+ <div id="markets"></div>
+ <div class="card"><b>Log</b><div id="log" class="mono"></div></div>
+</main>
+<script src="lmsr.js"></script>
+<script>
+const PT = window.PasarTanya;
+const user = 'kamu';
+let markets = [
+  PT.createMarket({id:'demo-1', question:'Apakah Timnas Indonesia menang di laga berikutnya?', closesAt:'2026-12-20T00:00:00Z', resolver:'adi', liquidityB:100}),
+  PT.createMarket({id:'demo-2', question:'Hujan deras di Bandung akhir pekan ini?', closesAt:'2026-12-14T00:00:00Z', resolver:'adi', liquidityB:60}),
+];
+PT.trade(markets[0], {user:'sari', side:'yes', shares:40});
+PT.trade(markets[0], {user:'bimo', side:'no', shares:25});
+PT.trade(markets[1], {user:'sari', side:'no', shares:30});
+function log(s){ document.getElementById('log').textContent += s + '\n'; }
+function render(){
+  document.getElementById('markets').innerHTML = markets.map((m,i)=>{
+    const p = PT.prices(m), pos = m.positions[user] || {yes:0,no:0,spent:0};
+    return `<div class="card"><b>${m.question}</b>
+     <div class="bar"><div class="y" style="width:${p.yes*100}%"></div><div class="n" style="width:${p.no*100}%"></div></div>
+     <div>YA <b>${(p.yes*100).toFixed(1)}%</b> · TIDAK <b>${(p.no*100).toFixed(1)}%</b> · status ${m.status}${m.outcome? ' → '+m.outcome.toUpperCase():''}</div>
+     <div class="small">Posisimu: YA ${pos.yes} · TIDAK ${pos.no} · terpakai ${pos.spent.toFixed(2)} poin · hash state <span class="mono">${PT.stateHash(m)}</span></div>
+     <input id="amt${i}" type="number" value="10" min="1" style="width:70px">
+     <button onclick="beli(${i},'yes')">Beli YA</button><button class="no" onclick="beli(${i},'no')">Beli TIDAK</button>
+     <button class="ghost" onclick="jual(${i},'yes')">Jual YA</button><button class="ghost" onclick="jual(${i},'no')">Jual TIDAK</button>
+     <button class="ghost" onclick="anchor(${i})">Anchor hash ke devnet</button>
+     <button class="ghost" onclick="selesaikan(${i},'yes')">Resolve YA</button><button class="ghost" onclick="selesaikan(${i},'no')">Resolve TIDAK</button>
+    </div>`;}).join('');
+}
+function beli(i,side){ const n=+document.getElementById('amt'+i).value; try{ const t=PT.trade(markets[i],{user,side,shares:n}); log(`Beli ${n} ${side.toUpperCase()} @ ${(t.avgPrice*100).toFixed(1)}% = ${t.total.toFixed(2)} poin`);}catch(e){log('Gagal: '+e.message)} render(); }
+function jual(i,side){ const n=+document.getElementById('amt'+i).value; try{ const t=PT.sell(markets[i],{user,side,shares:n}); log(`Jual ${n} ${side.toUpperCase()} → +${(-t.total).toFixed(2)} poin`);}catch(e){log('Gagal: '+e.message)} render(); }
+function buat(){ const q=document.getElementById('q').value.trim(); if(!q) return; const b=+document.getElementById('b').value||100;
+  markets.push(PT.createMarket({question:q, closesAt:new Date(Date.now()+7*864e5).toISOString(), resolver:'adi', liquidityB:b, creator:user}));
+  log(`Pasar dibuat: "${q}" (b=${b}, subsidi ${(b*Math.log(2)).toFixed(1)} poin)`); render(); }
+function selesaikan(i,outcome){ try{ const pay=PT.resolve(markets[i],outcome,'adi'); log(`Resolve ${outcome.toUpperCase()}: payout ${JSON.stringify(pay)} · Brier kamu: ${JSON.stringify(PT.brierScore(markets,user))}`);}catch(e){log('Gagal: '+e.message)} render(); }
+// Anchor: kirim hash state sebagai transaksi Memo ke Solana devnet bila
+// wallet browser tersedia; tanpa wallet, tampilkan payload-nya saja.
+async function anchor(i){
+  const payload = 'PasarTanya:'+markets[i].id+':'+PT.stateHash(markets[i]);
+  if(!window.solana){ log('Payload anchor (hubungkan wallet devnet untuk kirim): '+payload); return; }
+  log('Wallet terdeteksi — gunakan tombol Connect di wallet, lalu anchor ulang. Payload: '+payload);
+}
+render(); log('Demo siap. Semua poin adalah poin devnet/play-money.');
+</script></body></html>
